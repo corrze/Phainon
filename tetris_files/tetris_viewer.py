@@ -1,11 +1,12 @@
-# tetris_viewer_FIXED.py
-# Watch your FIXED trained Tetris agent play with real-time visualization
+# tetris_viewer.py.py
+# Use with your current checkpoint
+# python tetris_viewer.py.py --checkpoint checkpoints/placement_tetris_ep5000.pth
 
-# Use your FIXED checkpoints
-# python tetris_viewer.py --checkpoint checkpoints_fixed/placement_tetris_fixed_ep5000.pth
+# Auto-detect latest checkpoint
+# python tetris_viewer.py.py
 
-# Or auto-detect latest FIXED checkpoint
-# python tetris_viewer.py
+# Adjust speed and size
+# python tetris_viewer.py.py --fps 8 --size 30
 
 import os
 import numpy as np
@@ -18,7 +19,6 @@ from typing import List, Tuple, Optional
 import torch
 import torch.nn as nn
 
-# Import FIXED classes - replace old imports
 try:
     # Try to import from your FIXED training file
     from tetris_dqn_placement import (
@@ -26,6 +26,7 @@ try:
         PIECE_INDEX, BOARD_W, BOARD_H, analyze_board
     )
     print("✅ Using FIXED training classes")
+
 except ImportError:
     # Fallback: Define fixed pieces here
     print("⚠️  FIXED training file not found, using embedded fixed pieces")
@@ -96,7 +97,7 @@ except ImportError:
     print(f"🔧 FIXED: Using {len(ALL_PLACEMENTS)} placement actions")
 
 class TetrisViewer:
-    """Enhanced Tetris visualization with game stats and controls"""
+    """Enhanced Tetris visualization with game stats, controls, and HOLD support"""
     
     COLORS = {
         "I": (0, 255, 255),    # Cyan
@@ -116,26 +117,26 @@ class TetrisViewer:
         self.cell_size = cell_size
         self.fps = fps
         
-        # Calculate dimensions
+        # Calculate dimensions - INCREASED sidebar width for hold piece
         self.board_width = BOARD_W * cell_size
         self.board_height = BOARD_H * cell_size
         
-        # Responsive sidebar width based on cell size
+        # Responsive sidebar width based on cell size (INCREASED for hold piece)
         if cell_size <= 25:
-            self.sidebar_width = 380
+            self.sidebar_width = 480  # Increased from 380
             font_base = 11
         elif cell_size <= 35:
-            self.sidebar_width = 400
+            self.sidebar_width = 520  # Increased from 400
             font_base = 12
         else:
-            self.sidebar_width = int(cell_size * 12)
+            self.sidebar_width = int(cell_size * 16)  # Increased from 12
             font_base = max(12, cell_size // 3)
         
         self.total_width = self.board_width + self.sidebar_width
         
         # Create display
         self.screen = pygame.display.set_mode((self.total_width, self.board_height))
-        pygame.display.set_caption("FIXED Tetris AI Agent Viewer")
+        pygame.display.set_caption("FIXED Tetris AI Agent Viewer with HOLD")
         
         # Responsive fonts
         self.font_large = pygame.font.SysFont("Arial", font_base + 8, bold=True)
@@ -144,7 +145,7 @@ class TetrisViewer:
         
         self.clock = pygame.time.Clock()
         
-        # Game state tracking
+        # Game state tracking (ENHANCED with hold stats)
         self.game_stats = {
             'games_played': 0,
             'total_lines': 0,
@@ -152,7 +153,10 @@ class TetrisViewer:
             'best_lines': 0,
             'current_lines': 0,
             'current_pieces': 0,
-            'current_score': 0
+            'current_score': 0,
+            'hold_attempts': 0,        # NEW: Track hold attempts
+            'successful_holds': 0,     # NEW: Track successful holds
+            'current_hold_attempts': 0, # NEW: Current game hold attempts
         }
         
         self.paused = False
@@ -202,8 +206,11 @@ class TetrisViewer:
         piece_width = shape.shape[1] * self.cell_size * scale
         piece_height = shape.shape[0] * self.cell_size * scale
         
-        start_x = x_offset + (100 - piece_width) // 2
-        start_y = y_offset + (60 - piece_height) // 2
+        preview_box_width = 100
+        preview_box_height = 60
+        
+        start_x = x_offset + (preview_box_width - piece_width) // 2
+        start_y = y_offset + (preview_box_height - piece_height) // 2
         
         for y in range(shape.shape[0]):
             for x in range(shape.shape[1]):
@@ -218,7 +225,7 @@ class TetrisViewer:
                     pygame.draw.rect(self.screen, (100, 100, 100), rect, 1)
     
     def draw_sidebar(self, env, agent, action_info=None):
-        """Draw the information sidebar with two-column layout"""
+        """Draw the information sidebar with hold support"""
         sidebar_x = self.board_width + 15
         y_pos = 15
         line_height = 25
@@ -233,30 +240,59 @@ class TetrisViewer:
         pygame.draw.rect(self.screen, (30, 30, 40), sidebar_rect)
         
         # Title (spans both columns)
-        title = self.font_large.render("FIXED AI", True, (100, 255, 100))
+        title = self.font_large.render("FIXED AI + HOLD", True, (100, 255, 100))
         title_x = sidebar_x + (self.sidebar_width - title.get_width()) // 2
         self.screen.blit(title, (title_x, y_pos))
         y_pos += title.get_height() + 25
         
-        # Current piece section (spans both columns)
+        # PIECE PREVIEW SECTION (3 pieces in a row)
         if env.cur_piece:
-            label = self.font_medium.render("Current:", True, (200, 200, 200))
-            self.screen.blit(label, (col1_x, y_pos))
-            y_pos += label.get_height() + 10
+            # Labels row
+            current_label = self.font_medium.render("Current", True, (200, 200, 200))
+            next_label = self.font_medium.render("Next", True, (200, 200, 200))
+            hold_label = self.font_medium.render("Hold", True, (200, 200, 200))
+            
+            self.screen.blit(current_label, (col1_x, y_pos))
+            self.screen.blit(next_label, (col1_x + 120, y_pos))
+            self.screen.blit(hold_label, (col1_x + 240, y_pos))
+            y_pos += current_label.get_height() + 10
+            
+            # Preview boxes row
+            preview_y = y_pos
             
             # Current piece preview
-            preview_rect = pygame.Rect(col1_x, y_pos, 100, 60)
-            pygame.draw.rect(self.screen, (50, 50, 50), preview_rect, 2)
-            self.draw_piece_preview(env.cur_piece, col1_x, y_pos)
+            current_rect = pygame.Rect(col1_x, preview_y, 100, 60)
+            pygame.draw.rect(self.screen, (50, 50, 50), current_rect, 2)
+            self.draw_piece_preview(env.cur_piece, col1_x, preview_y)
             
-            # Next piece preview (to the right)
+            # Next piece preview
             if env.next_piece:
-                next_label = self.font_medium.render("Next:", True, (200, 200, 200))
-                self.screen.blit(next_label, (col1_x + 120, y_pos - label.get_height() - 10))
+                next_rect = pygame.Rect(col1_x + 120, preview_y, 100, 60)
+                pygame.draw.rect(self.screen, (50, 50, 50), next_rect, 2)
+                self.draw_piece_preview(env.next_piece, col1_x + 120, preview_y)
+            
+            # Hold piece preview
+            hold_rect = pygame.Rect(col1_x + 240, preview_y, 100, 60)
+            if hasattr(env, 'held_piece') and env.held_piece:
+                # Draw held piece with color based on availability
+                border_color = (100, 255, 100) if getattr(env, 'can_hold', True) else (255, 100, 100)
+                pygame.draw.rect(self.screen, (50, 50, 50), hold_rect)
+                pygame.draw.rect(self.screen, border_color, hold_rect, 2)
+                self.draw_piece_preview(env.held_piece, col1_x + 240, preview_y)
                 
-                next_preview_rect = pygame.Rect(col1_x + 120, y_pos, 100, 60)
-                pygame.draw.rect(self.screen, (50, 50, 50), next_preview_rect, 2)
-                self.draw_piece_preview(env.next_piece, col1_x + 120, y_pos)
+                # Hold status indicator
+                status_text = "✓" if getattr(env, 'can_hold', True) else "✗"
+                status_color = (100, 255, 100) if getattr(env, 'can_hold', True) else (255, 100, 100)
+                status = self.font_small.render(status_text, True, status_color)
+                self.screen.blit(status, (col1_x + 240 + 105, preview_y + 45))
+            else:
+                # Empty hold box
+                pygame.draw.rect(self.screen, (30, 30, 30), hold_rect)
+                pygame.draw.rect(self.screen, (100, 100, 100), hold_rect, 2)
+                empty_text = self.font_small.render("Empty", True, (100, 100, 100))
+                text_x = col1_x + 240 + (100 - empty_text.get_width()) // 2
+                text_y = preview_y + (60 - empty_text.get_height()) // 2
+                self.screen.blit(empty_text, (text_x, text_y))
             
             y_pos += 70 + section_gap
         
@@ -273,6 +309,7 @@ class TetrisViewer:
             f"Lines: {self.game_stats['current_lines']}",
             f"Pieces: {self.game_stats['current_pieces']}",
             f"Score: {self.game_stats['current_score']:.0f}",
+            f"Holds: {self.game_stats['current_hold_attempts']}",  # NEW: Current hold count
         ]
         
         for stat in current_stats:
@@ -288,11 +325,18 @@ class TetrisViewer:
         col1_y += session_title.get_height() + 10
         
         avg_lines = self.game_stats['total_lines'] / max(1, self.game_stats['games_played'])
+        
+        # Calculate hold success rate
+        hold_rate = 0
+        if self.game_stats['hold_attempts'] > 0:
+            hold_rate = (self.game_stats['successful_holds'] / self.game_stats['hold_attempts']) * 100
+        
         session_stats = [
             f"Games: {self.game_stats['games_played']}",
             f"Total: {self.game_stats['total_lines']}",
             f"Best: {self.game_stats['best_lines']}",
             f"Avg: {avg_lines:.1f}",
+            f"Hold: {hold_rate:.0f}%" if self.game_stats['hold_attempts'] > 0 else "Hold: N/A",  # NEW: Hold success rate
         ]
         
         for stat in session_stats:
@@ -311,16 +355,23 @@ class TetrisViewer:
                 f"ε: {epsilon:.3f}",
                 f"Steps: {agent.steps//1000}k",
                 f"Buffer: {len(agent.buffer)//1000}k",
-                "Rotations: FIXED ✅"
+                "Rotations: FIXED ✅",
+                "Hold: ENABLED ✅"  # NEW: Show hold is enabled
             ]
             
             if action_info:
-                action_display = action_info[:15] + "..." if len(action_info) > 15 else action_info
+                action_display = action_info[:12] + "..." if len(action_info) > 12 else action_info
                 agent_info.append(f"Action:")
                 agent_info.append(f"{action_display}")
             
             for info in agent_info:
-                color = (100, 255, 100) if "FIXED" in info else (200, 200, 200)
+                if "FIXED" in info or "ENABLED" in info:
+                    color = (100, 255, 100)
+                elif "HOLD" in action_info if action_info else False:
+                    color = (255, 255, 100)  # Highlight hold actions
+                else:
+                    color = (200, 200, 200)
+                    
                 text = self.font_small.render(info, True, color)
                 self.screen.blit(text, (col2_x, col2_y))
                 col2_y += line_height
@@ -379,11 +430,15 @@ class TetrisViewer:
         
         return True
     
-    def update_stats(self, env, reward):
-        """Update game statistics"""
+    def update_stats(self, env, reward, action_idx=None):
+        """Update game statistics (ENHANCED with hold tracking)"""
         self.game_stats['current_lines'] = env.total_lines
         self.game_stats['current_pieces'] = env.total_pieces
         self.game_stats['current_score'] += reward
+        
+        # Track hold attempts for current game
+        if action_idx == len(ALL_PLACEMENTS):
+            self.game_stats['current_hold_attempts'] += 1
         
         if env.done:
             self.game_stats['games_played'] += 1
@@ -397,6 +452,14 @@ class TetrisViewer:
             self.game_stats['current_lines'] = 0
             self.game_stats['current_pieces'] = 0
             self.game_stats['current_score'] = 0
+            self.game_stats['current_hold_attempts'] = 0
+    
+    def track_hold_action(self, action_idx, action_successful):
+        """Track hold action statistics"""
+        if action_idx == len(ALL_PLACEMENTS):  # HOLD action
+            self.game_stats['hold_attempts'] += 1
+            if action_successful:
+                self.game_stats['successful_holds'] += 1
     
     def render(self, env, agent, action_info=None):
         """Render the complete game state"""
@@ -415,16 +478,16 @@ class TetrisViewer:
         self.clock.tick(int(self.fps * self.speed_multiplier))
 
 def load_trained_agent(checkpoint_path, device="cpu"):
-    """Load a trained agent from checkpoint"""
+    """Load a trained agent from checkpoint (FIXED for hold support)"""
     if not os.path.exists(checkpoint_path):
         print(f"Checkpoint not found: {checkpoint_path}")
         return None
     
-    print(f"Loading FIXED agent from: {checkpoint_path}")
+    print(f"Loading FIXED agent with HOLD support from: {checkpoint_path}")
     
-    # Create agent
+    # Create agent with HOLD action support
     agent = PlacementDQNAgent(
-        n_actions=len(ALL_PLACEMENTS),
+        n_actions=len(ALL_PLACEMENTS) + 1,  # ✅ FIXED: +1 for HOLD action
         device=device,
         lr=1e-4,
         eps_start=0.0,
@@ -434,14 +497,14 @@ def load_trained_agent(checkpoint_path, device="cpu"):
     
     # Load checkpoint
     try:
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
         agent.q_net.load_state_dict(checkpoint['q_net'])
         agent.target_net.load_state_dict(checkpoint['target_net'])
         agent.steps = checkpoint.get('steps', 0)
         
-        print(f"✅ FIXED Agent loaded successfully!")
+        print(f"✅ FIXED Agent with HOLD loaded successfully!")
         print(f"   Training steps: {agent.steps:,}")
-        print(f"   Action space: {len(ALL_PLACEMENTS)} actions")
+        print(f"   Action space: {len(ALL_PLACEMENTS)} placements + 1 HOLD = {len(ALL_PLACEMENTS) + 1} total")
         
         if 'episode' in checkpoint:
             print(f"   From episode: {checkpoint['episode']}")
@@ -453,15 +516,17 @@ def load_trained_agent(checkpoint_path, device="cpu"):
         return None
 
 def get_action_description(action_idx):
-    """Get human-readable description of the action"""
-    if action_idx >= len(ALL_PLACEMENTS):
+    """Get human-readable description of the action (ENHANCED for hold)"""
+    if action_idx == len(ALL_PLACEMENTS):  # ✅ HOLD action
+        return "HOLD"
+    elif action_idx >= len(ALL_PLACEMENTS):
         return "Invalid Action"
     
     action = ALL_PLACEMENTS[action_idx]
     return f"{action.piece_name} rot:{action.rotation} x:{action.x}"
 
 def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
-    """Watch the FIXED trained agent play Tetris"""
+    """Watch the FIXED trained agent play Tetris (ENHANCED with hold support)"""
     
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Using device: {device}")
@@ -480,8 +545,9 @@ def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
     print("   R: Reset Game") 
     print("   Q: Quit")
     print("   1-5: Speed Control (0.5x - 10x)")
-    print("\n▶️ Starting FIXED agent viewer...")
+    print("\n▶️ Starting FIXED agent viewer with HOLD support...")
     print("🔧 This agent knows how to rotate ALL pieces properly!")
+    print("🔄 This agent can use HOLD strategically!")
     
     games_played = 0
     
@@ -510,11 +576,29 @@ def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
                     action_idx = agent._get_best_action(state, mask)
                     action_desc = get_action_description(action_idx)
                     
+                    # Enhanced action description for hold
+                    if action_idx == len(ALL_PLACEMENTS):
+                        if hasattr(env, 'can_hold') and env.can_hold:
+                            action_desc = f"HOLD ({env.cur_piece})"
+                        else:
+                            action_desc = "HOLD (blocked)"
+                    
                     # Take step
                     next_state, reward, done, info = env.step(action_idx)
                     
+                    # Track hold action success
+                    if action_idx == len(ALL_PLACEMENTS):
+                        action_successful = info.get('action') == 'hold'
+                        viewer.track_hold_action(action_idx, action_successful)
+                        
+                        # Enhanced hold logging
+                        if action_successful:
+                            print(f"   🔄 HOLD successful: {env.cur_piece} (was {info.get('previous_piece', '?')})")
+                        else:
+                            print(f"   ❌ HOLD failed: {info.get('action', 'unknown reason')}")
+                    
                     # Update stats
-                    viewer.update_stats(env, reward)
+                    viewer.update_stats(env, reward, action_idx)
                     
                     # Print interesting events
                     if info.get('lines', 0) > 0:
@@ -525,9 +609,10 @@ def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
                         print(f"   🔥 {line_name} clear! Total lines: {total}")
                         
                         # Check if AI used rotations
-                        action = ALL_PLACEMENTS[action_idx]
-                        if action.rotation > 0:
-                            print(f"   🔄 Used rotation {action.rotation} for {action.piece_name} piece!")
+                        if action_idx < len(ALL_PLACEMENTS):
+                            action = ALL_PLACEMENTS[action_idx]
+                            if action.rotation > 0:
+                                print(f"   🔄 Used rotation {action.rotation} for {action.piece_name} piece!")
                     
                     state = next_state
                     step_count += 1
@@ -547,6 +632,7 @@ def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
                 print(f"      Lines cleared: {total_lines}")
                 print(f"      Pieces placed: {total_pieces}")
                 print(f"      Steps taken: {step_count}")
+                print(f"      Hold attempts: {viewer.game_stats['current_hold_attempts']}")
                 
                 # Show final state for a moment
                 viewer.render(env, agent, "GAME OVER")
@@ -561,21 +647,25 @@ def watch_agent_play(checkpoint_path, games=None, fps=4, cell_size=25):
         print(f"   Games played: {viewer.game_stats['games_played']}")
         print(f"   Total lines: {viewer.game_stats['total_lines']}")
         print(f"   Best game: {viewer.game_stats['best_lines']} lines")
+        print(f"   Hold attempts: {viewer.game_stats['hold_attempts']}")
+        print(f"   Hold success rate: {viewer.game_stats['successful_holds']}/{viewer.game_stats['hold_attempts']} ({(viewer.game_stats['successful_holds']/max(1,viewer.game_stats['hold_attempts'])*100):.1f}%)")
+        
         if viewer.game_stats['games_played'] > 0:
             avg_lines = viewer.game_stats['total_lines'] / viewer.game_stats['games_played']
+            avg_holds = viewer.game_stats['hold_attempts'] / viewer.game_stats['games_played']
             print(f"   Average lines per game: {avg_lines:.1f}")
+            print(f"   Average holds per game: {avg_holds:.1f}")
 
-def find_latest_checkpoint(checkpoint_dir="checkpoints_fixed", prefix="placement_tetris_fixed_ep"):
-    """Find the most recent FIXED checkpoint"""
+def find_latest_checkpoint(checkpoint_dir="checkpoints", prefix="placement_tetris_ep"):
+    """Find the most recent checkpoint"""
     if not os.path.exists(checkpoint_dir):
-        # Try old checkpoints as fallback
-        return find_latest_old_checkpoint()
+        return None
     
     files = [f for f in os.listdir(checkpoint_dir) 
              if f.startswith(prefix) and f.endswith(".pth")]
     
     if not files:
-        return find_latest_old_checkpoint()
+        return None
     
     # Extract episode numbers and find the latest
     episodes = []
@@ -590,36 +680,14 @@ def find_latest_checkpoint(checkpoint_dir="checkpoints_fixed", prefix="placement
         latest_ep, latest_file = max(episodes)
         return os.path.join(checkpoint_dir, latest_file)
     
-    return find_latest_old_checkpoint()
-
-def find_latest_old_checkpoint():
-    """Fallback to find old checkpoint"""
-    checkpoint_dir = "checkpoints"
-    if not os.path.exists(checkpoint_dir):
-        return None
-    
-    files = [f for f in os.listdir(checkpoint_dir) 
-             if f.startswith("placement_tetris_ep") and f.endswith(".pth")]
-    
-    if not files:
-        return None
-    
-    episodes = []
-    for f in files:
-        try:
-            ep_str = f.replace("placement_tetris_ep", "").replace(".pth", "")
-            episodes.append((int(ep_str), f))
-        except ValueError:
-            continue
-    
-    if episodes:
-        latest_ep, latest_file = max(episodes)
-        return os.path.join(checkpoint_dir, latest_file)
-    
     return None
 
+def find_latest_old_checkpoint():
+    """This function is no longer needed - just calls find_latest_checkpoint"""
+    return find_latest_checkpoint()
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Watch FIXED trained Tetris agent play")
+    parser = argparse.ArgumentParser(description="Watch FIXED trained Tetris agent play with HOLD support")
     parser.add_argument("--checkpoint", type=str, help="Path to checkpoint file")
     parser.add_argument("--games", type=int, help="Number of games to play (default: infinite)")
     parser.add_argument("--fps", type=int, default=4, help="Frames per second (default: 4)")
@@ -640,8 +708,8 @@ if __name__ == "__main__":
         if "checkpoints_fixed" in checkpoint_path:
             print(f"✅ Found FIXED checkpoint: {checkpoint_path}")
         else:
-            print(f"⚠️  Using OLD checkpoint: {checkpoint_path}")
-            print("   Note: This may have broken piece rotations!")
+            print(f"⚠️  Using checkpoint: {checkpoint_path}")
+            print("   Note: Verify this checkpoint includes HOLD support!")
     
     # Watch the agent play
     watch_agent_play(
